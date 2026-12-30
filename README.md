@@ -17,6 +17,8 @@
     ·
     <a href="#quick-start">Quick Start</a>
     ·
+    <a href="#screenshots">Screenshots</a>
+    ·
     <a href="#features">Features</a>
     ·
     <a href="https://github.com/Krishna62186/Custom-Tabs/issues">Report an Issue</a>
@@ -39,6 +41,33 @@ Every new tab sets the tone for what comes next. Instead of busy dashboards, hea
 - **Yours to shape** — Rename modes, pick custom icons, arrange widgets, choose wallpapers, and tune the clock to match your space.
 - **Private & local** — No accounts, no analytics, and no tracking. Settings, notes, widgets, and wallpapers stay in your browser.
 - **Fast & lightweight** — Pure HTML, CSS, and ES modules with no framework or build step.
+
+---
+
+## Screenshots
+
+<table>
+  <tr>
+    <td width="50%" align="center" valign="top">
+      <img src="assets/screenshots/mountains-mode.jpg" alt="Layered clock behind mountains with minimal dock and search bar" width="100%">
+      <br><sub><strong>Layered clock &amp; clean home screen</strong> — Calm dock, search bar, and Work mode</sub>
+    </td>
+    <td width="50%" align="center" valign="top">
+      <img src="assets/screenshots/work-github.jpg" alt="Work mode with GitHub contributions widget and custom wallpaper" width="100%">
+      <br><sub><strong>Work mode &amp; GitHub contributions</strong> — Custom 3D wallpaper with activity streak</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center" valign="top">
+      <img src="assets/screenshots/inbox-widgets.jpg" alt="Multiple Gmail Inbox widgets showing recent unread emails and To-do widget" width="100%">
+      <br><sub><strong>Gmail Inbox widgets</strong> — Recent unread emails (All or Primary) with To-do</sub>
+    </td>
+    <td width="50%" align="center" valign="top">
+      <img src="assets/screenshots/chill-keep-watching.jpg" alt="Chill mode with Inbox widget (email blurred) and Keep watching Netflix card" width="100%">
+      <br><sub><strong>Chill mode &amp; Keep watching</strong> — Resume Netflix alongside your inbox</sub>
+    </td>
+  </tr>
+</table>
 
 ---
 

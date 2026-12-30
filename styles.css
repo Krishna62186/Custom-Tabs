@@ -10177,6 +10177,351 @@ body.clock-fade-off:not(.clock-mini) .clock {
   color: #5f6368;
 }
 
+/* ---------- Gmail inbox: recent unread emails (default look: white) ---------- */
+.widget.type-ginbox .w-body {
+  padding: 0 !important;
+  overflow: hidden;
+}
+
+.gi {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.gi-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 13px 14px 9px;
+  flex: none;
+}
+
+.gi-logo {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  text-decoration: none;
+}
+
+.gi-logo svg {
+  width: 24px;
+  height: 24px;
+  display: block;
+}
+
+.gi-title-wrap {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+}
+
+.gi-title {
+  font: 500 18px Inter, system-ui, sans-serif;
+  letter-spacing: -.02em;
+  line-height: 1.1;
+  color: inherit;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.gi-acct {
+  min-width: 0;
+  font-size: 11px;
+  opacity: .5;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gi-badge {
+  flex: none;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  background: rgba(234, 67, 53, .14);
+  color: #ea4335;
+}
+
+.gi-badge[hidden] {
+  display: none;
+}
+
+.gi-refresh {
+  width: 26px;
+  height: 26px;
+  flex: none;
+  margin-right: -4px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity .18s ease, background .15s ease;
+}
+
+.widget:hover .gi-refresh,
+.gi-refresh:focus-visible {
+  opacity: .45;
+}
+
+.gi-refresh:hover,
+.gi-refresh:focus-visible {
+  opacity: .8 !important;
+  background: rgba(127, 127, 127, .14);
+  outline: none;
+}
+
+.gi-refresh.spin {
+  opacity: .65;
+}
+
+.gi-refresh.spin svg {
+  animation: gm-spin .8s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gi-refresh.spin svg {
+    animation: none;
+  }
+}
+
+.gi-list {
+  list-style: none;
+  margin: 0;
+  padding: 0 6px 6px;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+
+.gi-list::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+  display: none;
+}
+
+.gi-list[hidden] {
+  display: none;
+}
+
+.gi-item {
+  margin-bottom: 2px;
+}
+
+.gi-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  color: inherit;
+  text-decoration: none;
+  transition: background .15s ease;
+}
+
+.gi-row:hover,
+.gi-row:focus-visible {
+  background: rgba(127, 127, 127, .11);
+  outline: none;
+}
+
+.gi-row:focus-visible {
+  box-shadow: inset 0 0 0 2px rgba(66, 133, 244, .55);
+}
+
+.gi-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.gi-sender {
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gi-time {
+  flex: none;
+  font-size: 11px;
+  opacity: .55;
+  font-variant-numeric: tabular-nums;
+}
+
+.gi-list.gi-notime .gi-time {
+  display: none;
+}
+
+.gi-subject {
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.3;
+  opacity: .9;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gi-snippet {
+  font-size: 11.5px;
+  line-height: 1.35;
+  opacity: .58;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gi-list.gi-nosnippet .gi-snippet {
+  display: none;
+}
+
+.widget.size-2x2 .gi-head {
+  padding: 11px 12px 7px;
+  gap: 7px;
+}
+
+.widget.size-2x2 .gi-title {
+  font-size: 16px;
+}
+
+.widget.size-2x2 .gi-acct,
+.widget.size-2x2 .gi-snippet {
+  display: none;
+}
+
+.widget.size-2x2 .gi-row {
+  padding: 6px 8px;
+  border-radius: 10px;
+}
+
+.gi-foot {
+  flex: none;
+  padding: 5px 14px 10px;
+  border-top: 1px solid rgba(127, 127, 127, .12);
+  text-align: center;
+}
+
+.gi-foot[hidden] {
+  display: none;
+}
+
+.gi-more {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: inherit;
+  opacity: .62;
+  text-decoration: none;
+  transition: opacity .15s ease;
+}
+
+.gi-more:hover,
+.gi-more:focus-visible {
+  opacity: 1;
+  text-decoration: underline;
+  outline: none;
+}
+
+.gi-msg {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px 16px 16px;
+  text-align: center;
+}
+
+.gi-msg[hidden] {
+  display: none;
+}
+
+.gi-msg b {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.gi-msg p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  opacity: .68;
+}
+
+.gi-action {
+  margin-top: 2px;
+  border: 0;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  color: inherit;
+  text-decoration: none;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(127, 127, 127, .16);
+  cursor: pointer;
+}
+
+.gi-action:hover {
+  background: rgba(127, 127, 127, .26);
+}
+
+/* Default: Gmail's own colours (clean white card) */
+.widget.type-ginbox.theme-own {
+  background: #fff;
+  color: #1f1f1f;
+  border-color: rgba(0, 0, 0, .06);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, .22);
+}
+
+.type-ginbox.theme-own .gi-title {
+  color: #202124;
+}
+
+.type-ginbox.theme-own .gi-badge {
+  background: #fce8e6;
+  color: #c5221f;
+}
+
+.type-ginbox.theme-own .gi-row:hover,
+.type-ginbox.theme-own .gi-row:focus-visible {
+  background: rgba(32, 33, 36, .055);
+}
+
+.type-ginbox.theme-own .gi-foot {
+  border-top-color: rgba(0, 0, 0, .07);
+}
+
+/* Glass / Dark / Clear adjustments */
+.widget.type-ginbox:not(.theme-own) .gi-badge {
+  background: rgba(234, 67, 53, .28);
+  color: #ff9a92;
+}
+
 .fd-grid[hidden] {
   display: none;
 }
@@ -10370,7 +10715,7 @@ body.clock-fade-off:not(.clock-mini) .clock {
   visibility: hidden;
 }
 
-/* lines in a confirm dialog can break (e.g. the "Choose your BetterTab folder" steps) */
+/* lines in a confirm dialog can break (e.g. the "Choose your Custom Tabs folder" steps) */
 .ui-pop p {
   white-space: pre-line;
 }
@@ -10383,7 +10728,7 @@ body.clock-fade-off:not(.clock-mini) .clock {
 
 /* "Update now": progress and errors show in the notice's own line */
 
-/* ---------- recovery screen (app.js → showRecovery): only if BetterTab can't start ---------- */
+/* ---------- recovery screen (app.js → showRecovery): only if Custom Tabs can't start ---------- */
 .bt-recover {
   position: fixed;
   inset: 0;

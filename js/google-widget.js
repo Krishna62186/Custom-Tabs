@@ -2,7 +2,7 @@
 // …). Click one to open its inbox.
 //
 // Found through Gmail's inbox feed (mail.google.com/mail/u/N/feed/atom), read with the browser's
-// own Gmail sign-in: it says which email is signed in at each number. BetterTab asks /u/0, /u/1,
+// own Gmail sign-in: it says which email is signed in at each number. Custom Tabs asks /u/0, /u/1,
 // … until a number isn't signed in. No password or token is involved, and the list is kept only
 // on this computer ('gacc:list', left out of backups).
 import * as store from './store.js';
@@ -10,10 +10,12 @@ import { note } from './quiet-errors.js';
 
 const CACHE = 'gacc:list';
 const CHECKED = 'gacc:at';  // when the list was last checked, shared by every open tab
+const INBOX_CACHE = 'gacc:inbox'; // per-account recent unread emails (excluded from backups by gacc: prefix)
 const MAX = 10;             // Google allows at most 10 signed-in accounts
 const GAP = 2;              // numbers in a row with nobody signed in before we stop looking
 const EVERY = 60 * 1000;    // check at most once a minute (opening many tabs is still one check)
 const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/;
+let knownAccounts = [];     // kept up to date so synchronous widget settings can list accounts
 
 // In the extension, the background script asks Gmail (js/background.js): a page asking would make
 // the browser pop up a Username / Password box for the first number nobody is signed in to.
@@ -57,6 +59,7 @@ export async function fetchGoogleAccounts() {
     empty = 0;
     list.push({ index: acc.index, email: acc.email });
   }
+  knownAccounts = list;
   await store.set({ [CACHE]: list, [CHECKED]: Date.now() });
   return list;
 }
@@ -69,10 +72,140 @@ let inFlight = null;
 export async function loadGoogleAccounts({ fresh = true, force = false } = {}) {
   const got = await store.get([CACHE, CHECKED]);
   const cached = got[CACHE] || [];
+  knownAccounts = cached;
   if (!fresh) return cached;
   if (!force && Date.now() - (got[CHECKED] || 0) < EVERY) return cached; // checked a moment ago
   inFlight ??= fetchGoogleAccounts().finally(() => { inFlight = null; });
   try { return await inFlight; } catch (e) { note('Gmail accounts not readable right now', e); return cached; }
+}
+
+function safeGmailLink(raw, u) {
+  const fallback = `https://mail.google.com/mail/u/${u}/#inbox`;
+  if (!raw) return fallback;
+  try {
+    const parsed = new URL(raw);
+    if (parsed.hostname !== 'mail.google.com') return fallback;
+    if (parsed.protocol === 'http:') parsed.protocol = 'https:';
+    return parsed.protocol === 'https:' ? parsed.href : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function parseGmailAtom(xml, u) {
+  const doc = new DOMParser().parseFromString(xml, 'application/xml');
+  if (doc.getElementsByTagName('parsererror').length) return null;
+  const feed = doc.documentElement;
+  const titleEl = Array.from(feed.children).find((el) => el.localName === 'title');
+  const titleText = titleEl?.textContent || '';
+  const email = (titleText.match(EMAIL) || xml.match(EMAIL) || [])[0] || '';
+  const countEl = Array.from(feed.children).find((el) => el.localName === 'fullcount');
+  const parsedCount = Number.parseInt(countEl?.textContent || '', 10);
+  const entries = Array.from(feed.children).filter((el) => el.localName === 'entry');
+  const items = entries.map((entry) => {
+    const child = (name) => Array.from(entry.children).find((el) => el.localName === name);
+    const author = child('author');
+    const authorChild = (name) => (author ? Array.from(author.children).find((el) => el.localName === name)?.textContent?.trim() || '' : '');
+    const linkEl = Array.from(entry.children).find((el) => el.localName === 'link' && el.getAttribute('rel') === 'alternate') || child('link');
+    const modified = child('modified')?.textContent?.trim() || child('issued')?.textContent?.trim() || '';
+    const date = Date.parse(modified) || 0;
+    const senderEmail = authorChild('email');
+    const senderName = authorChild('name') || (senderEmail ? senderEmail.split('@')[0] : 'Unknown');
+    const subject = child('title')?.textContent?.trim() || '(No subject)';
+    const summary = child('summary')?.textContent?.trim() || '';
+    return {
+      id: child('id')?.textContent?.trim() || `${senderEmail}-${date}-${subject}`,
+      senderName,
+      senderEmail,
+      subject,
+      summary,
+      date,
+      link: safeGmailLink(linkEl?.getAttribute('href'), u),
+    };
+  });
+  return {
+    index: u,
+    email,
+    fullcount: Number.isFinite(parsedCount) && parsedCount >= 0 ? parsedCount : items.length,
+    items,
+    at: Date.now(),
+  };
+}
+
+const INBOX_FEEDS = {
+  all: '',
+  primary: '/%5Esmartlabel_personal',
+};
+
+function normalizeInboxScope(scope) {
+  return scope === 'primary' ? 'primary' : 'all';
+}
+
+async function readInboxFeed(u, scope = 'all') {
+  const normScope = normalizeInboxScope(scope);
+  if (globalThis.chrome?.runtime?.id && chrome.runtime.sendMessage) {
+    try { return await chrome.runtime.sendMessage({ type: 'gmail-inbox', u, scope: normScope }); } catch { return { error: true }; }
+  }
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), 8000);
+  try {
+    const r = await fetch(`https://mail.google.com/mail/u/${u}/feed/atom${INBOX_FEEDS[normScope]}`, { credentials: 'include', redirect: 'manual', cache: 'no-store', signal: ctrl.signal });
+    if (r.type === 'opaqueredirect' || r.status === 401 || r.status === 403) return { signedOut: true };
+    if (!r.ok) return { error: true, status: r.status };
+    return { index: u, xml: await r.text() };
+  } catch {
+    return { error: true };
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+const inFlightInbox = new Map();
+async function fetchGmailInbox(u, scope = 'all') {
+  const normScope = normalizeInboxScope(scope);
+  const res = await readInboxFeed(u, normScope);
+  if (res?.signedOut) return { signedOut: true, index: u, scope: normScope, at: Date.now() };
+  if (res?.error || typeof res?.xml !== 'string') throw new Error('Gmail couldn’t be reached');
+  const parsed = parseGmailAtom(res.xml, u);
+  if (!parsed) throw new Error('Gmail feed could not be read');
+  parsed.scope = normScope;
+  const cacheKey = `${u}:${normScope}`;
+  const got = await store.get([INBOX_CACHE]);
+  const all = { ...(got[INBOX_CACHE] || {}), [cacheKey]: parsed };
+  await store.set({ [INBOX_CACHE]: all });
+  return parsed;
+}
+
+export async function loadGmailInbox(u = 0, { scope = 'all', fresh = true, force = false } = {}) {
+  const slot = Math.max(0, Math.min(MAX - 1, Number(u) | 0));
+  const normScope = normalizeInboxScope(scope);
+  const key = `${slot}:${normScope}`;
+  const got = await store.get([INBOX_CACHE]);
+  const cached = got[INBOX_CACHE]?.[key] || null;
+  if (!fresh) return cached;
+  if (!force && cached && Date.now() - (cached.at || 0) < EVERY) return cached;
+  if (!inFlightInbox.has(key)) {
+    inFlightInbox.set(key, fetchGmailInbox(slot, normScope).finally(() => inFlightInbox.delete(key)));
+  }
+  try {
+    return await inFlightInbox.get(key);
+  } catch (e) {
+    note('Gmail inbox not readable right now', e);
+    return cached || { error: true, index: slot, scope: normScope };
+  }
+}
+
+function formatMailTime(ts) {
+  if (!ts) return '';
+  const diff = Date.now() - ts;
+  const mins = Math.round(diff / 60000);
+  if (mins < 1) return 'now';
+  if (mins < 60) return `${mins}m`;
+  const hrs = Math.round(mins / 60);
+  if (hrs < 24) return `${hrs}h`;
+  const days = Math.round(hrs / 24);
+  if (days < 7) return `${days}d`;
+  return new Date(ts).toLocaleDateString([], { month: 'short', day: 'numeric' });
 }
 
 // Gmail's four-colour M, Drive's triangle, the Google G, and Calendar's date mark.
@@ -188,5 +321,258 @@ export const googleWidgets = {
       { note: 'Accounts show in Gmail’s order. Hover one and press × to remove it from this list (you stay signed in).' },
       { actions: [{ label: 'Show hidden accounts', disabled: () => !(w.data.hidden || []).length, run: () => { w.data.hidden = []; } }] },
     ],
+  },
+
+  ginbox: {
+    name: 'Inbox',
+    description: 'Recent unread emails from your signed-in Gmail inbox.',
+    icon: GMAIL,
+    theme: {}, // its own look ("Default"): clean white Gmail card
+    hideName: true, // it has its own heading with the Gmail logo
+    size: '4x2',
+    sizes: ['2x2', '2x4', '4x2', '4x4'],
+    create: () => ({ account: 0, scope: 'all', limit: 5, showPreview: true, showTime: true, showCount: true, newTab: false }),
+    mount(body, w, api) {
+      const d = w.data;
+      body.innerHTML = `
+        <div class="gi">
+          <div class="gi-head">
+            <a class="gi-logo" href="https://mail.google.com/mail/u/0/#inbox" title="Open Gmail">${GMAIL}</a>
+            <div class="gi-title-wrap">
+              <a class="gi-title" href="https://mail.google.com/mail/u/0/#inbox">Inbox</a>
+              <span class="gi-acct" hidden></span>
+            </div>
+            <span class="gi-badge" hidden></span>
+            <button type="button" class="gi-refresh" aria-label="Refresh inbox" title="Refresh inbox">${REFRESH}</button>
+          </div>
+          <ul class="gi-list" aria-label="Recent unread emails"></ul>
+          <div class="gi-foot" hidden><a class="gi-more" href="https://mail.google.com/mail/u/0/#inbox">View all in Gmail</a></div>
+          <div class="gi-msg" hidden><b></b><p></p><button type="button" class="gi-action" hidden></button><a class="gi-action" hidden href="https://mail.google.com/mail/u/0/#inbox">Open Gmail</a></div>
+        </div>`;
+
+      const logo = body.querySelector('.gi-logo');
+      const titleLink = body.querySelector('.gi-title');
+      const acctEl = body.querySelector('.gi-acct');
+      const badge = body.querySelector('.gi-badge');
+      const list = body.querySelector('.gi-list');
+      const foot = body.querySelector('.gi-foot');
+      const more = body.querySelector('.gi-more');
+      const msg = body.querySelector('.gi-msg');
+      const msgTitle = msg.querySelector('b');
+      const msgBody = msg.querySelector('p');
+      const msgBtn = msg.querySelector('button.gi-action');
+      const msgLink = msg.querySelector('a.gi-action');
+      const rb = body.querySelector('.gi-refresh');
+
+      let currentData = null;
+
+      function applyLinkTarget(el) {
+        if (d.newTab) {
+          el.target = '_blank';
+          el.rel = 'noopener';
+        } else {
+          el.removeAttribute('target');
+          el.removeAttribute('rel');
+        }
+      }
+
+      function showState(heading, text, { actionLabel, onAction, openUrl } = {}) {
+        list.hidden = true;
+        foot.hidden = true;
+        msg.hidden = false;
+        msgTitle.textContent = heading;
+        msgBody.textContent = text;
+        msgBtn.hidden = !actionLabel;
+        if (actionLabel) {
+          msgBtn.textContent = actionLabel;
+          msgBtn.onclick = onAction || null;
+        }
+        msgLink.hidden = !openUrl;
+        if (openUrl) {
+          msgLink.href = openUrl;
+          applyLinkTarget(msgLink);
+        }
+      }
+
+      function draw(data = currentData) {
+        currentData = data;
+        const slot = Math.max(0, Math.min(MAX - 1, Number(d.account) | 0));
+        const scope = normalizeInboxScope(d.scope);
+        const isPrimary = scope === 'primary';
+        const inboxUrl = `https://mail.google.com/mail/u/${slot}/#inbox`;
+        logo.href = inboxUrl;
+        titleLink.href = inboxUrl;
+        applyLinkTarget(logo);
+        applyLinkTarget(titleLink);
+        applyLinkTarget(more);
+        list.setAttribute('aria-label', isPrimary ? 'Recent unread Primary emails' : 'Recent unread emails');
+
+        const acctLabel = data?.email || knownAccounts.find((a) => a.index === slot)?.email || '';
+        const metaParts = [];
+        if (knownAccounts.length > 1 && acctLabel) metaParts.push(acctLabel.split('@')[0]);
+        if (isPrimary) metaParts.push('Primary');
+        acctEl.hidden = !metaParts.length;
+        if (metaParts.length) {
+          acctEl.textContent = metaParts.join(' · ');
+          acctEl.title = [acctLabel, isPrimary ? 'Primary category' : 'All inbox'].filter(Boolean).join(' — ');
+        }
+
+        if (!data) {
+          badge.hidden = true;
+          api.setCount('');
+          showState('Checking inbox…', isPrimary ? 'Loading recent unread Primary emails from Gmail.' : 'Loading recent unread emails from Gmail.');
+          return;
+        }
+
+        if (data.signedOut) {
+          badge.hidden = true;
+          api.setCount('');
+          showState('Not signed in', 'Sign in to Gmail in this browser to see your inbox.', { openUrl: inboxUrl });
+          return;
+        }
+
+        if (data.error && !Array.isArray(data.items)) {
+          badge.hidden = true;
+          api.setCount('');
+          showState('Couldn’t reach Gmail', 'Check your connection and try again.', { actionLabel: 'Try again', onAction: () => refresh(true) });
+          return;
+        }
+
+        const unread = Number(data.fullcount) || 0;
+        const showBadge = d.showCount !== false && unread > 0;
+        badge.hidden = !showBadge;
+        if (showBadge) badge.textContent = unread > 99 ? '99+' : String(unread);
+        api.setCount(unread ? `${unread}${isPrimary ? ' primary' : ''} unread` : '');
+
+        const limit = Math.max(1, Math.min(20, Number(d.limit) || 5));
+        const items = (data.items || []).slice(0, limit);
+
+        if (!items.length) {
+          if (unread > 0) showState(`${unread} unread`, isPrimary ? 'Open Gmail to view your Primary inbox.' : 'Open Gmail to view your inbox.', { openUrl: inboxUrl });
+          else showState('All caught up', isPrimary ? 'No unread Primary emails in your inbox.' : 'No unread emails in your inbox.', { openUrl: inboxUrl });
+          return;
+        }
+
+        msg.hidden = true;
+        list.hidden = false;
+        list.classList.toggle('gi-nosnippet', d.showPreview === false);
+        list.classList.toggle('gi-notime', d.showTime === false);
+
+        list.replaceChildren(...items.map((mail) => {
+          const li = document.createElement('li');
+          li.className = 'gi-item';
+          const a = document.createElement('a');
+          a.className = 'gi-row';
+          a.href = mail.link;
+          a.title = [mail.senderName, mail.senderEmail ? `<${mail.senderEmail}>` : '', mail.subject].filter(Boolean).join(' — ');
+          applyLinkTarget(a);
+
+          const top = document.createElement('span');
+          top.className = 'gi-top';
+          const sender = document.createElement('span');
+          sender.className = 'gi-sender';
+          sender.textContent = mail.senderName;
+          const time = document.createElement('span');
+          time.className = 'gi-time';
+          time.textContent = formatMailTime(mail.date);
+          top.append(sender, time);
+
+          const subject = document.createElement('span');
+          subject.className = 'gi-subject';
+          subject.textContent = mail.subject;
+
+          const snippet = document.createElement('span');
+          snippet.className = 'gi-snippet';
+          snippet.textContent = mail.summary;
+
+          a.append(top, subject);
+          if (mail.summary) a.append(snippet);
+          li.append(a);
+          return li;
+        }));
+
+        const remaining = unread - items.length;
+        foot.hidden = remaining <= 0;
+        if (remaining > 0) {
+          more.href = inboxUrl;
+          more.textContent = isPrimary ? `${remaining} more unread Primary in Gmail` : `${remaining} more unread in Gmail`;
+        }
+      }
+
+      const refresh = (force = false) => {
+        if (!body.isConnected) return Promise.resolve();
+        const slot = Math.max(0, Math.min(MAX - 1, Number(d.account) | 0));
+        const scope = normalizeInboxScope(d.scope);
+        return loadGmailInbox(slot, { scope, force }).then((res) => { if (body.isConnected) draw(res); }, note);
+      };
+
+      const slot = Math.max(0, Math.min(MAX - 1, Number(d.account) | 0));
+      const scope = normalizeInboxScope(d.scope);
+      loadGoogleAccounts().then(() => { if (body.isConnected && currentData) draw(currentData); }, note);
+      loadGmailInbox(slot, { scope, fresh: false }).then((cached) => { if (body.isConnected) draw(cached); }, note);
+      refresh();
+
+      const onVis = () => {
+        if (!body.isConnected) document.removeEventListener('visibilitychange', onVis);
+        else if (!document.hidden) refresh();
+      };
+      document.addEventListener('visibilitychange', onVis);
+      store.onChange?.((c) => {
+        if (c[INBOX_CACHE] && body.isConnected) {
+          const curSlot = Math.max(0, Math.min(MAX - 1, Number(d.account) | 0));
+          const curScope = normalizeInboxScope(d.scope);
+          loadGmailInbox(curSlot, { scope: curScope, fresh: false }).then((res) => { if (body.isConnected) draw(res); }, note);
+        }
+      });
+
+      rb.addEventListener('click', async () => {
+        if (rb.classList.contains('spin')) return;
+        rb.classList.add('spin');
+        await Promise.all([loadGoogleAccounts({ force: true }), refresh(true)]);
+        rb.classList.remove('spin');
+      });
+    },
+    chips: (w) => [
+      { label: 'Preview', title: 'Show a one-line email snippet', get: () => w.data.showPreview !== false, set: (v) => { w.data.showPreview = v; } },
+      { label: 'Time', title: 'Show when each email arrived', get: () => w.data.showTime !== false, set: (v) => { w.data.showTime = v; } },
+      { label: 'Unread count', title: 'Show the unread count badge in the header', get: () => w.data.showCount !== false, set: (v) => { w.data.showCount = v; } },
+    ],
+    settings: (w) => {
+      const slot = Math.max(0, Math.min(MAX - 1, Number(w.data.account) | 0));
+      const rows = [];
+      if (knownAccounts.length > 1) {
+        const users = knownAccounts.map((a) => a.email.split('@')[0].toLowerCase());
+        const hasDup = new Set(users).size !== users.length;
+        rows.push({
+          label: 'Account',
+          choice: knownAccounts.map((a) => [String(a.index), hasDup ? a.email : a.email.split('@')[0]]),
+          hint: 'Which signed-in Gmail inbox to read',
+          get: () => String(slot),
+          set: (v) => { w.data.account = Number(v) | 0; },
+        });
+      }
+      rows.push(
+        {
+          label: 'Emails',
+          choice: [['all', 'All'], ['primary', 'Primary']],
+          hint: 'Primary shows only Gmail’s Primary category',
+          get: () => normalizeInboxScope(w.data.scope),
+          set: (v) => { w.data.scope = normalizeInboxScope(v); },
+        },
+        {
+          label: 'Emails shown',
+          choice: [['3', '3'], ['5', '5'], ['10', '10'], ['20', '20']],
+          get: () => String(w.data.limit || 5),
+          set: (v) => { w.data.limit = Number(v) || 5; },
+        },
+        {
+          label: 'Open in a new tab',
+          get: () => !!w.data.newTab,
+          set: (v) => { w.data.newTab = v; },
+        },
+        { note: 'Shows recent unread emails from Gmail’s inbox feed (All or Primary category) using your browser’s sign-in. No password or token is stored, and emails stay off backups.' },
+      );
+      return rows;
+    },
   },
 };
